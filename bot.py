@@ -510,19 +510,28 @@ async def add_offline_student(update: Update, context: ContextTypes.DEFAULT_TYPE
             "payment_date": b_date
         }
 
-        file_path = f"offline_receipt_{b_id}.pdf"
-        build_receipt(row_data, file_path)
+                # ... (Upar ka code same rahega)
 
-        with open(file_path, 'rb') as pdf_file:
-            await context.bot.send_document(
-                chat_id=ADMIN_ID, 
-                document=pdf_file, 
-                caption="🖨️ **Offline Student Receipt**\nPrint this and hand it over to the student.",
-                parse_mode="Markdown"
-            )
-        os.remove(file_path)
+        file_path = f"offline_receipt_{b_id}.pdf"
+        
+        try:
+            build_receipt(row_data, file_path)
+            with open(file_path, 'rb') as pdf_file:
+                await context.bot.send_document(
+                    chat_id=ADMIN_ID, 
+                    document=pdf_file, 
+                    caption="🖨️ **Offline Student Receipt**\nPrint this and hand it over to the student.",
+                    parse_mode="Markdown"
+                )
+        except Exception as pdf_error:
+            print(f"PDF Error: {pdf_error}")
+            await update.message.reply_text(f"⚠️ Booking hui par PDF nahi ban payi: {pdf_error}")
+        finally:
+            if os.path.exists(file_path):
+                os.remove(file_path)
 
     except Exception as e:
+        print(f"💥 Crash ho gaya: {e}")
         await update.message.reply_text(f"❌ Error: {e}")
 async def show_main_menu(update: Update, context: ContextTypes.DEFAULT_TYPE, is_new=False):
     context.user_data.clear()
