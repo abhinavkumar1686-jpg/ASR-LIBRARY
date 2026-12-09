@@ -189,12 +189,22 @@ def admin_manual_booking(user_id, seat_id, shift_key, booking_date):
     shift = SHIFTS[shift_key]
     conn = get_db_connection()
     cur = conn.cursor()
-    cur.execute("INSERT INTO bookings (telegram_id, seat_id, booking_date, start_time, end_time, amount, status, grace_period) VALUES (%s, %s, %s, %s, %s, %s, 'active', 3) RETURNING id", (user_id, seat_id, booking_date, shift['start'], shift['end'], shift['price']))
-    b_id = cur.fetchone()[0]
-    conn.commit()
-    cur.close()
-    conn.close()
-    return b_id
+    try:
+        cur.execute("""
+            INSERT INTO bookings (telegram_id, seat_id, booking_date, start_time, end_time, amount, status, grace_period) 
+            VALUES (%s, %s, %s, %s, %s, %s, 'active', 3) RETURNING id
+        """, (user_id, seat_id, booking_date, shift['start'], shift['end'], shift['price']))
+        b_id = cur.fetchone()[0]
+        conn.commit()
+        return b_id
+    except Exception as e:
+        print(f"Admin Manual Booking Error: {e}")
+        conn.rollback()
+        return None
+    finally:
+        # Ye ensure karega ki connection hamesha band ho, chahe error aaye ya na aaye
+        cur.close()
+        conn.close()
 
 # booking_logic.py ke sabse niche add karein
 def update_user_booking_amount(user_id, new_amount):
