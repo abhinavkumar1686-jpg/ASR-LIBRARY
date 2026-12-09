@@ -195,3 +195,23 @@ def admin_manual_booking(user_id, seat_id, shift_key, booking_date):
     cur.close()
     conn.close()
     return b_id
+
+# booking_logic.py ke sabse niche add karein
+def update_user_booking_amount(user_id, new_amount):
+    conn = get_db_connection()
+    cur = conn.cursor()
+    try:
+        # User ki jo bhi active booking hai, uska amount update kar do
+        cur.execute("""
+            UPDATE bookings 
+            SET amount = %s 
+            WHERE telegram_id = %s AND status = 'active'
+        """, (new_amount, user_id))
+        conn.commit()
+        return True
+    except Exception as e:
+        print(f"Error updating amount: {e}")
+        return False
+    finally:
+        cur.close()
+        conn.close()

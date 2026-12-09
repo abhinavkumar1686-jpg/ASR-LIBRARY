@@ -1,20 +1,6 @@
 import os
 import threading
 from flask import Flask
-
-# 🚨 Flask सर्वर सेटअप
-flask_app = Flask(__name__)
-
-@flask_app.route('/')
-def home():
-    return "ASR Library Bot is running!"
-
-def run_web_server():
-    # 🚨 Render अपना पोर्ट 'PORT' में देता है, उसे ही इस्तेमाल करें
-    port = int(os.environ.get("PORT", 8080))
-    # 🚨 host 0.0.0.0 होना बहुत ज़रूरी है, localhost नहीं
-    flask_app.run(host="0.0.0.0", port=port)
-import os
 from datetime import date, datetime, timezone, timedelta, time
 from pathlib import Path
 from decimal import Decimal, InvalidOperation
@@ -27,13 +13,16 @@ from telegram.error import TelegramError
 from dotenv import load_dotenv
 from database import (
     create_tables, get_db_connection, get_user_phone, save_user_phone,
-    is_user_banned, ban_user, unban_user, get_all_users
+    is_user_banned, ban_user, unban_user, get_all_users,
+    save_offline_user  # 👈 Bas ye yahan add karo
 )
+
 from booking_logic import (
     SHIFTS, get_available_seats, save_pending_booking, 
     update_booking_status, get_booking_details_by_id, get_user_bookings, 
     create_renewal_booking, join_waitlist, get_next_waitlist_user, 
-    remove_from_waitlist, get_revenue, get_user_profile, admin_manual_booking
+    remove_from_waitlist, get_revenue, get_user_profile, admin_manual_booking,
+    update_user_booking_amount  # 👈 Yeh naya function import kiya
 )
 import qrcode
 from io import BytesIO
@@ -52,10 +41,23 @@ UPI_ID = os.getenv("UPI_ID", "yourupi@paytm")
 
 LIBRARY_IMAGE_URL = "https://i.ibb.co/tpYHhxND/IMG-4448.jpg"
 
-
 WAITING_FOR_CONTACT, CHOOSING_SHIFT, CHOOSING_SEAT, WAITING_FOR_PROOF, WAITLIST_SEAT = range(5)
+
 # ==========================================
-# 🚨 PDF GENERATION LOGIC (From asr_receipt.py)
+# 🚨 Flask सर्वर सेटअप (Render के लिए)
+# ==========================================
+flask_app = Flask(__name__)
+
+@flask_app.route('/')
+def home():
+    return "ASR Library Bot is running!"
+
+def run_web_server():
+    port = int(os.environ.get("PORT", 8080))
+    flask_app.run(host="0.0.0.0", port=port)
+
+# ==========================================
+# 🚨 PDF GENERATION LOGIC
 # ==========================================
 LIBRARY_NAME = "ASR LIBRARY"
 TAGLINE = "Study Today  |  Build Tomorrow"
@@ -130,52 +132,6 @@ def draw_book_logo(c, cx, cy, scale=1.0, color=white):
     c.line(cx, cy + 10 * scale, cx, cy - 8 * scale)
     c.restoreState()
 
-def draw_header(c, left, top, width):
-    c.setFillColor(NAVY)
-    c.roundRect(left + 10, top - 61, 50, 43, 5, fill=1, stroke=0)
-    draw_book_logo(c, left + 35, top - 44, 0.85, white)
-
-    c.setFillColor(NAVY)
-    c.setFont("Helvetica-Bold", 19)
-    c.drawString(left + 70, top - 35, LIBRARY_NAME)
-    c.setFillColor(MUTED)
-    c.setFont("Helvetica-Oblique", 8.3)
-    c.drawString(left + 73, top - 49, TAGLINE)
-
-    sep_x = left + width * 0.625
-    c.setStrokeColor(GRID)
-    c.setLineWidth(0.8)
-    c.line(sep_x, top - 62, sep_x, top - 8)
-
-    tx = sep_x + 10
-    y = top - 18
-    c.setFillColor(BLUE)
-    c.circle(tx + 2, y + 2, 2.1, fill=1, stroke=0)
-    for line in ADDRESS_LINES:
-        fit_text(c, line, tx + 9, y, left + width - tx - 11, size=6.3)
-        y -= 9
-    c.setFillColor(BLUE)
-    c.circle(tx + 2, y + 2, 2, fill=1, stroke=0)
-    c.setFillColor(TEXT)
-    c.setFont("Helvetica", 7)
-    c.drawString(tx + 9, y, f"Mobile: {PHONE}")
-    y -= 12
-    c.setFillColor(BLUE)
-    c.circle(tx + 2, y + 2, 2, fill=1, stroke=0)
-    c.setFillColor(TEXT)
-    c.setFont("Helvetica", 7)
-    c.drawString(tx + 9, y, f"Owner: {OWNER_NAME}")
-
-    c.setStrokeColor(BLUE)
-    c.setLineWidth(1.2)
-    c.line(left + 10, top - 72, left + width - 10, top - 72)
-
-def draw_watermark(c, cx, cy):
-    c.saveState()
-    c.setFillColor(HexColor("#F0F5FA"))
-    draw_book_logo(c, cx, cy, 3.3, HexColor("#F0F5FA"))
-    c.restoreState()
-
 def draw_stamp(c, cx, cy, radius=31, angle=-35):
     c.saveState()
     c.translate(cx, cy)
@@ -187,7 +143,6 @@ def draw_stamp(c, cx, cy, radius=31, angle=-35):
     c.setLineWidth(0.65)
     c.circle(0, 0, radius - 4, stroke=1, fill=0)
     c.circle(0, 0, radius * 0.57, stroke=1, fill=0)
-
     c.setFont("Helvetica-Bold", 7.6)
     c.drawCentredString(0, radius - 13, "ASR LIBRARY")
     c.setFont("Helvetica-Bold", 7.2)
@@ -199,24 +154,6 @@ def draw_stamp(c, cx, cy, radius=31, angle=-35):
     c.setFont("Helvetica-Bold", 7)
     c.drawCentredString(-radius + 10, -1, "★")
     c.drawCentredString(radius - 10, -1, "★")
-    c.restoreState()
-
-def draw_signature(c, x, y):
-    c.saveState()
-    c.setStrokeColor(HexColor("#171717"))
-    c.setFillColor(HexColor("#171717"))
-    c.setLineWidth(0.9)
-    p = c.beginPath()
-    p.moveTo(x, y)
-    p.curveTo(x + 5, y + 15, x + 7, y - 4, x + 12, y + 8)
-    p.curveTo(x + 17, y + 17, x + 16, y - 7, x + 22, y + 4)
-    p.curveTo(x + 28, y + 11, x + 29, y + 3, x + 34, y + 7)
-    p.curveTo(x + 39, y + 12, x + 43, y - 2, x + 48, y + 5)
-    p.curveTo(x + 55, y + 11, x + 57, y + 4, x + 63, y + 7)
-    p.curveTo(x + 69, y + 12, x + 74, y + 2, x + 81, y + 7)
-    c.drawPath(p, stroke=1, fill=0)
-    c.setLineWidth(0.55)
-    c.line(x - 2, y - 4, x + 84, y - 4)
     c.restoreState()
 
 def build_receipt(row, output_path):
@@ -235,46 +172,37 @@ def build_receipt(row, output_path):
 
     top = PAGE_H - margin - 9
     
-   # --- 1. HEADER ---
-    # 🚨 लोगो (Logo)
+    # --- 1. HEADER ---
     try: 
         c.drawImage("logo.png", left + 10, top - 55, width=40, height=40, mask='auto', preserveAspectRatio=True)
     except Exception as e: 
         print(f"Logo error: {e}")
 
-    # 🚨 वर्टिकल लाइन 1 (लोगो के बाद)
     c.setStrokeColor(HexColor("#B8D2ED"))
     c.setLineWidth(1)
     c.line(left + 55, top - 15, left + 55, top - 52)
 
-    # लाइब्रेरी का नाम (फॉन्ट साइज़ 20 किया ताकि एड्रेस से न टकराए)
     c.setFillColor(NAVY)
     c.setFont("Helvetica-Bold", 20) 
     c.drawString(left + 65, top - 32, LIBRARY_NAME)
     
-    # टैगलाइन
     c.setFillColor(MUTED)
     c.setFont("Helvetica-Oblique", 8.5)
     c.drawString(left + 65, top - 46, TAGLINE)
 
-    # 🚨 वर्टिकल लाइन 2 (नाम के बाद)
     c.setStrokeColor(HexColor("#B8D2ED"))
     c.setLineWidth(1)
-    c.line(left + 210, top - 15, left + 210, top - 52) # लाइन को दाएं खिसकाया
+    c.line(left + 210, top - 15, left + 210, top - 52)
 
-    # 🚨 कांटेक्ट सेक्शन (आइकन्स के साथ)
-    tx = left + 220 # एड्रेस शुरू होने की जगह
+    tx = left + 220
     y = top - 18
 
-    # Address (Location Icon)
     try: c.drawImage("location.png", tx, y - 2, width=8, height=8, mask='auto')
     except: pass
     for line in ADDRESS_LINES:
-        # width - 230 ताकि टेक्स्ट पेज से बाहर न जाए
         fit_text(c, line, tx + 12, y, width - 235, size=6.5)
         y -= 8
         
-    # Mobile (Phone Icon)
     y += 1
     try: c.drawImage("phone.png", tx, y - 10, width=8, height=8, mask='auto')
     except: pass
@@ -282,7 +210,6 @@ def build_receipt(row, output_path):
     c.setFont("Helvetica", 7)
     c.drawString(tx + 12, y - 9, f"Mobile: {PHONE}")
     
-    # Owner (User Icon)
     y -= 12
     try: c.drawImage("student_icon.png", tx, y - 10, width=8, height=8, mask='auto')
     except: pass
@@ -290,7 +217,6 @@ def build_receipt(row, output_path):
     c.setFont("Helvetica", 7)
     c.drawString(tx + 12, y - 9, f"Owner: {OWNER_NAME}")
 
-    # 🚨 डबल डिवाइडर लाइन
     c.setStrokeColor(NAVY)
     c.setLineWidth(1.2)
     c.line(left + 10, top - 65, left + width - 10, top - 65)
@@ -299,34 +225,28 @@ def build_receipt(row, output_path):
     c.setLineWidth(0.5)
     c.line(left + 10, top - 67, left + width - 10, top - 67)
 
-  
-
-# # --- 2. META (Receipt No & Date) ---
+    # --- 2. META ---
     y_meta = top - 85
     
-    # 1. Receipt No (लेबल और वैल्यू)
     c.setFillColor(MUTED)
-    c.setFont("Helvetica", 8) # लेबल का साइज़
+    c.setFont("Helvetica", 8)
     c.drawString(left + 12, y_meta, "Receipt No :")
     
     c.setFillColor(NAVY)
-    c.setFont("Helvetica", 8.5) # 🚨 वैल्यू का साइज़ छोटा किया (8.5)
+    c.setFont("Helvetica", 8.5)
     c.drawString(left + 60, y_meta, val(row, "receipt_no", "ASR-000"))
 
-    # 2. Date (कैलेंडर + डेट)
     date_text = fmt_date(row.get("payment_date"))
     
     c.setFillColor(NAVY)
-    c.setFont("Helvetica", 8.5) # 🚨 डेट का साइज़ छोटा किया (8.5)
+    c.setFont("Helvetica", 8.5)
     c.drawRightString(left + width - 12, y_meta, date_text)
     
-    # "Date :" लेबल
     c.setFillColor(MUTED)
     c.setFont("Helvetica", 8)
-    date_width = c.stringWidth(date_text, "Helvetica-Bold", 8.5) # यहाँ भी 8.5 किया ताकि आइकन सही जगह रहे
+    date_width = c.stringWidth(date_text, "Helvetica-Bold", 8.5)
     c.drawRightString(left + width - 12 - date_width - 4, y_meta, "Date :")
     
-    # कैलेंडर आइकन
     try: 
         label_width = c.stringWidth("Date :", "Helvetica", 8)
         icon_x = left + width - 12 - date_width - 4 - label_width - 10
@@ -334,12 +254,11 @@ def build_receipt(row, output_path):
     except Exception as e: 
         print(f"Calendar error: {e}")
 
-    # --- 3. BANNER (PAYMENT RECEIPT) ---
+    # --- 3. BANNER ---
     banner_y = y_meta - 35
     c.setFillColor(NAVY)
     c.roundRect(left + 11, banner_y, width - 22, 30, 4, fill=1, stroke=0)
     
-    # बैनर में दाईं तरफ तिरछी पट्टी (Diagonal Design)
     c.setFillColor(HexColor("#2465A8"))
     p = c.beginPath()
     p.moveTo(left + width - 70, banner_y)
@@ -349,20 +268,18 @@ def build_receipt(row, output_path):
     p.close()
     c.drawPath(p, fill=1, stroke=0)
 
-    # बैंक आइकन
     try: 
         c.drawImage("bank.png", left + 18, banner_y + 7, width=15, height=15, mask='auto')
     except: pass
 
-    # बैंक आइकन के बाद सफेद वर्टिकल लाइन
     c.setStrokeColor(white)
     c.setLineWidth(1)
     c.line(left + 40, banner_y + 7, left + 40, banner_y + 23)
 
-    # टेक्स्ट
     c.setFillColor(white)
     c.setFont("Helvetica-Bold", 15)
     c.drawString(left + 50, banner_y + 9, "PAYMENT RECEIPT")
+    
     # --- 4. STUDENT CARD ---
     card_x, card_w = left + 11, width - 22
     card_top = banner_y - 12
@@ -397,7 +314,6 @@ def build_receipt(row, output_path):
     fit_text(c, val(row, "student_phone"), divider_x + 13, card_y + 13, card_w * 0.45, "Helvetica-Bold", 9.2)
 
     # --- 5. TABLE ---
-    # 🚨 टेबल को थोड़ा नीचे किया ताकि टेक्स्ट कटे नहीं
     table_top = card_y - 25 
     table_x, table_w = card_x, card_w
     row_h = 29
@@ -432,7 +348,6 @@ def build_receipt(row, output_path):
     
     for i, (icon_url, label, detail) in enumerate(rows):
         baseline = table_y + table_h - header_h - row_h * i - 18
-        
         try:
             c.drawImage(icon_url, table_x + 12, baseline - 3, width=10, height=10, mask='auto', preserveAspectRatio=True)
             text_x = table_x + 28
@@ -451,17 +366,12 @@ def build_receipt(row, output_path):
     c.setFillColor(PALE_BLUE)
     c.roundRect(card_x, total_y, card_w, total_h, 5, fill=1, stroke=0)
     
-    # नीला गोला
     c.setFillColor(BLUE)
     c.circle(card_x + 22, total_y + 19.5, 12, fill=1, stroke=0)
     
-    # 🚨 रुपये का चिन्ह (Image)
     try:
-        # इमेज को गोले के ठीक बीच में सेट किया है (width=12, height=12)
         c.drawImage("rupee.png", card_x + 16, total_y + 13.5, width=12, height=12, mask='auto', preserveAspectRatio=True)
     except Exception as e:
-        print(f"Rupee icon error: {e}")
-        # अगर इमेज लोड न हो, तो बैकअप के लिए "Rs." लिख देगा
         c.setFillColor(white)
         c.setFont("Helvetica-Bold", 12)
         c.drawCentredString(card_x + 22, total_y + 15, "Rs.")
@@ -479,47 +389,39 @@ def build_receipt(row, output_path):
 
     # --- 7. SIGNATURE & STAMP ---
     sig_cx = left + width - 75  
-    sig_y = bottom + 90  # लाइन की ऊंचाई
+    sig_y = bottom + 90  
 
-    # 1. सिग्नेचर लाइन बनाएं (लंबी और साफ)
     c.setStrokeColor(HexColor("#9BB7D4")) 
-    c.setLineWidth(1.5) # लाइन को थोड़ा मोटा किया ताकि साफ दिखे
-    c.line(sig_cx - 35, sig_y, sig_cx + 35, sig_y) # लाइन 150 पॉइंट लंबी कर दी
+    c.setLineWidth(1.5)
+    c.line(sig_cx - 35, sig_y, sig_cx + 35, sig_y)
 
-    # 2. सिग्नेचर इमेज (लाइन के ठीक ऊपर)
     try:
         c.saveState()
         c.translate(sig_cx, sig_y) 
-        c.rotate(5) # हल्का सा तिरछापन
-        
-        # y-कोआर्डिनेट 2 रखा है ताकि सिग्नेचर लाइन को न काटे, बल्कि उसके ऊपर रहे
+        c.rotate(5) 
         c.drawImage("signature.png", -45, 2, width=90, height=30, mask='auto', preserveAspectRatio=True)
         c.restoreState()
     except Exception as e: 
         print(f"Signature error: {e}")
 
-    # 3. स्टाम्प इमेज (सिग्नेचर के ऊपर, +35 डिग्री)
     try:
         c.saveState()
-        c.translate(sig_cx + 7, sig_y + 12) # स्टाम्प को थोड़ा दाएं और ऊपर लाए
+        c.translate(sig_cx + 7, sig_y + 12) 
         c.rotate(33) 
         c.drawImage("stamp.png", -24, -24, width=50, height=50, mask='auto', preserveAspectRatio=True)
         c.restoreState()
     except Exception as e: 
         print(f"Stamp error: {e}")
 
-    # 4. डायरेक्टर का नाम और पद (लाइन के नीचे)
     c.setFillColor(NAVY)
     c.setFont("Helvetica-Bold", 9.5) 
-    c.drawCentredString(sig_cx, sig_y - 18, OWNER_NAME) # नाम थोड़ा और नीचे किया
+    c.drawCentredString(sig_cx, sig_y - 18, OWNER_NAME)
 
     c.setFillColor(MUTED)
     c.setFont("Helvetica", 7.5)
     c.drawCentredString(sig_cx, sig_y - 28, OWNER_ROLE)
     c.drawCentredString(sig_cx, sig_y - 38, LIBRARY_NAME.title())
 
-    
-    
     # --- 8. FOOTER ---
     c.setFillColor(BLUE)
     c.setStrokeColor(BLUE)
@@ -553,12 +455,79 @@ async def is_banned_guard(update: Update) -> bool:
         elif update.callback_query: await update.callback_query.answer("🚫 आप बैन हैं!", show_alert=True)
         return True
     return False
+async def add_offline_student(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if update.effective_user.id != ADMIN_ID: return
+    try:
+        # Command format: /addoffline <phone> <name> <seat_id> <shift_no>
+        text_parts = update.message.text.split()
+        
+        if len(text_parts) < 5:
+            await update.message.reply_text("⚠️ **Sahi Format:**\n`/addoffline <phone> <name> <seat_id> <shift_no>`", parse_mode="Markdown")
+            return
 
+        # Aakhri 2 arguments seat aur shift hain
+        shift_key = text_parts[-1]
+        seat_id = text_parts[-2]
+        
+        # Dusra argument phone number hai
+        phone = text_parts[1]
+        
+        # Phone aur Seat ke beech ka saara text 'Name' hai
+        name = " ".join(text_parts[2:-2]) 
+
+        # 1. User ko database me save karo aur fake ID lo
+        fake_id = save_offline_user(phone, name)
+        if not fake_id:
+            await update.message.reply_text("❌ Error: User save nahi ho paya.")
+            return
+
+        # 2. Booking logic call karo
+        b_date = get_today_date_ist()
+        b_id = admin_manual_booking(fake_id, int(seat_id), shift_key, b_date)
+        
+        shift_info = SHIFTS[shift_key]
+        
+        await update.message.reply_text(
+            f"✅ **Offline Student Added Successfully!**\n\n"
+            f"👤 **Name:** {name}\n"
+            f"📱 **Phone:** {phone}\n"
+            f"🪑 **Seat:** {seat_id}\n"
+            f"⏰ **Shift:** {shift_info['hours']} ({shift_info['start']} to {shift_info['end']})\n"
+            f"💰 **Amount:** ₹{shift_info['price']}",
+            parse_mode="Markdown"
+        )
+
+        # 3. PDF Receipt generate karke bhejo
+        expiry_date = datetime.strptime(b_date, "%Y-%m-%d") + timedelta(days=30)
+        row_data = {
+            "receipt_no": f"OFF-{b_id:03d}",
+            "student_name": name,
+            "student_phone": phone,
+            "seat_number": seat_id,
+            "shift_timing": f"{format_time(shift_info['start'])} to {format_time(shift_info['end'])}",
+            "valid_till": expiry_date.strftime('%Y-%m-%d'),
+            "amount_paid": shift_info['price'],
+            "payment_date": b_date
+        }
+
+        file_path = f"offline_receipt_{b_id}.pdf"
+        build_receipt(row_data, file_path)
+
+        with open(file_path, 'rb') as pdf_file:
+            await context.bot.send_document(
+                chat_id=ADMIN_ID, 
+                document=pdf_file, 
+                caption="🖨️ **Offline Student Receipt**\nPrint this and hand it over to the student.",
+                parse_mode="Markdown"
+            )
+        os.remove(file_path)
+
+    except Exception as e:
+        await update.message.reply_text(f"❌ Error: {e}")
 async def show_main_menu(update: Update, context: ContextTypes.DEFAULT_TYPE, is_new=False):
     context.user_data.clear()
     user_id = update.effective_user.id
     
-    # 🚨 चेक करें कि यूजर के पास एक्टिव बुकिंग है या नहीं
     bookings = get_user_bookings(user_id)
     has_active_booking = any(b[6] == 'active' for b in bookings)
     
@@ -567,7 +536,6 @@ async def show_main_menu(update: Update, context: ContextTypes.DEFAULT_TYPE, is_
         [KeyboardButton("💳 Pay Fees"), KeyboardButton("📄 My Booking")]
     ]
     
-    # 🚨 अगर एक्टिव बुकिंग है, तो दोनों बटन दिखाएं, वरना सिर्फ Help & FAQ
     if has_active_booking:
         reply_keyboard.append([KeyboardButton("⏳ Join Waitlist"), KeyboardButton("❓ Help & FAQ")])
     else:
@@ -586,6 +554,7 @@ async def show_main_menu(update: Update, context: ContextTypes.DEFAULT_TYPE, is_
         f"Focus • Learn • Achieve 💫."
     )
     await update.message.reply_text(msg, reply_markup=reply_markup, parse_mode="Markdown")
+
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if await is_banned_guard(update): return ConversationHandler.END
     user_id = update.message.from_user.id
@@ -663,7 +632,7 @@ async def shift_selected(update: Update, context: ContextTypes.DEFAULT_TYPE):
     keyboard.append([InlineKeyboardButton("❌ Cancel", callback_data="cancel")])
     start_fmt = format_time(shift_data['start'])
     end_fmt = format_time(shift_data['end'])
-    # ✅ नया कोड
+    
     caption = (
         f"🪑 **SHIFT & PRICING DETAILS**\n"
         f"━━━━━━━━━━━━━━━━━━━━\n\n"
@@ -685,7 +654,7 @@ async def handle_waitlist(update: Update, context: ContextTypes.DEFAULT_TYPE):
     context.user_data['wl_seats'] = [] 
     
     await show_waitlist_seat_grid(query, context)
-    return WAITLIST_SEAT # 🚨 यहाँ रिटर्न बदलना है
+    return WAITLIST_SEAT
 
 async def show_waitlist_seat_grid(query, context):
     selected_seats = context.user_data.get('wl_seats', [])
@@ -747,6 +716,7 @@ async def wl_confirm(update: Update, context: ContextTypes.DEFAULT_TYPE):
         parse_mode="Markdown"
     )
     return ConversationHandler.END
+
 async def seat_selected(update: Update, context: ContextTypes.DEFAULT_TYPE):
     query = update.callback_query
     if query.data == "ignore": await query.answer(); return CHOOSING_SEAT
@@ -770,7 +740,6 @@ async def seat_selected(update: Update, context: ContextTypes.DEFAULT_TYPE):
     img.save(bio, 'PNG')
     bio.seek(0)
     
-    # 🚨 नया अपडेटेड कैप्शन (English Format)
     caption_text = (
         f"✅ **Seat No. {seat_id} — Temporarily Reserved**\n\n"
         f"💰 Amount: ₹{amount}\n"
@@ -930,7 +899,6 @@ async def admin_approve(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if action == "reject":
         update_booking_status(booking_id, 'rejected')
         
-        # 1. एडमिन (आपके) पुराने मैसेज को एडिट करें (बटन हटा दें)
         try:
             await query.edit_message_caption(
                 caption=query.message.caption + "\n\n❌ **BOOKING REJECTED**", 
@@ -939,7 +907,6 @@ async def admin_approve(update: Update, context: ContextTypes.DEFAULT_TYPE):
             )
         except: pass
         
-        # 2. यूजर को नया इंग्लिश मैसेज भेजें
         try: 
             reject_msg = (
                 f"❌ **Booking Not Confirmed**\n\n"
@@ -950,7 +917,6 @@ async def admin_approve(update: Update, context: ContextTypes.DEFAULT_TYPE):
             await context.bot.send_message(chat_id=user_id, text=reject_msg, parse_mode="Markdown")
         except: pass
         
-        # 3. वेटिंग लिस्ट वाले को नोटिफाई करें
         await trigger_waitlist_notification(context, booking_id)
         return
 
@@ -979,13 +945,12 @@ async def admin_approve(update: Update, context: ContextTypes.DEFAULT_TYPE):
         print(f"DB Error: {e}")
         return
 
-    # 🚨 Prepare data for ReportLab PDF
     expiry_date = b_date + timedelta(days=30)
     start_fmt = format_time(str(s_time)[:5])
     end_fmt = format_time(str(e_time)[:5])
     
     row_data = {
-        "receipt_no": f"ASR-{booking_id:03d}", # 🚨 यहाँ :03d जोड़ दें ताकि ASR-008 बने
+        "receipt_no": f"ASR-{booking_id:03d}",
         "student_name": student_name,
         "student_phone": student_phone,
         "seat_number": seat_id,
@@ -995,8 +960,8 @@ async def admin_approve(update: Update, context: ContextTypes.DEFAULT_TYPE):
         "payment_date": date.today().strftime('%Y-%m-%d')
     }
 
-    # Generate PDF
-    file_path = f"receipt_{user_id}.pdf"
+    # 🚨 FIXED: PDF filename changed to booking_id to prevent overwriting
+    file_path = f"receipt_{booking_id}.pdf"
     try:
         build_receipt(row_data, file_path)
     except Exception as e:
@@ -1008,23 +973,20 @@ async def admin_approve(update: Update, context: ContextTypes.DEFAULT_TYPE):
             await context.bot.send_document(
                 chat_id=user_id, 
                 document=pdf_file, 
-                # ❌ पुराना मैसेज हटाकर नीचे वाला नया मैसेज डालें
                 caption="🎉 **Payment Successful!**\n\n📄 Your official receipt is attached. Please download and save it for your records.\n\n🏛️ **ASR Library**", 
                 parse_mode="Markdown"
             )
-        os.remove(file_path) # फाइल डिलीट करें
+        os.remove(file_path)
         
-        # 🚨 सफल होने पर पुराने मैसेज को ही एडिट करें
         try:
             await query.edit_message_caption(
                 caption=query.message.caption + "\n\n✅ **Booking approved successfully! Receipt sent to the user.**", 
-                reply_markup=None, # बटन हटा दें
+                reply_markup=None,
                 parse_mode="Markdown"
             )
         except: pass
 
     except Exception as e:
-        # 🚨 एरर आने पर भी नया मैसेज न भेजें, पुराने को एडिट करें
         print(f"PDF Send Error: {e}")
         try:
             await query.edit_message_caption(
@@ -1033,13 +995,15 @@ async def admin_approve(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 parse_mode="Markdown"
             )
         except: pass
+
 async def trigger_waitlist_notification(context: ContextTypes.DEFAULT_TYPE, cancelled_booking_id):
     conn = get_db_connection()
     cur = conn.cursor()
-    cur.execute("SELECT booking_date, start_time, end_time FROM bookings WHERE id = %s", (cancelled_booking_id,))
+    # 🚨 FIXED: Added seat_id in select query
+    cur.execute("SELECT booking_date, start_time, end_time, seat_id FROM bookings WHERE id = %s", (cancelled_booking_id,))
     row = cur.fetchone()
     if not row: return
-    b_date, s_time, e_time = row
+    b_date, s_time, e_time, vacant_seat_id = row
     cur.close()
     conn.close()
     
@@ -1049,7 +1013,8 @@ async def trigger_waitlist_notification(context: ContextTypes.DEFAULT_TYPE, canc
             shift_key = k; break
             
     if shift_key:
-        next_user = get_next_waitlist_user(shift_key, b_date)
+        # 🚨 FIXED: Passed vacant_seat_id to the function
+        next_user = get_next_waitlist_user(shift_key, b_date, vacant_seat_id)
         if next_user:
             w_id, user_id = next_user
             remove_from_waitlist(w_id)
@@ -1080,6 +1045,26 @@ async def revenue_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if update.effective_user.id != ADMIN_ID: return
     rev = get_revenue()
     await update.message.reply_text(f"💰 **कुल कमाई (Active Bookings से): ₹{rev}**", parse_mode="Markdown")
+
+# 🚨 NAYA COMMAND: Fee Change karne ke liye
+async def change_fee_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if update.effective_user.id != ADMIN_ID: return
+    try:
+        _, user_id, new_amount = update.message.text.split()
+        user_id = int(user_id)
+        new_amount = int(new_amount)
+        
+        success = update_user_booking_amount(user_id, new_amount)
+        
+        if success:
+            await update.message.reply_text(f"✅ Success! User `{user_id}` ki active booking ka fee ₹{new_amount} kar diya gaya hai.\n\nAb jab renewal ka time aayega, toh bot ₹{new_amount} hi mangega.", parse_mode="Markdown")
+        else:
+            await update.message.reply_text("❌ Error: Amount update nahi ho paya. Check karein ki user ki koi active booking hai ya nahi.")
+            
+    except ValueError:
+        await update.message.reply_text("⚠️ **Sahi Format:**\n`/changefee <user_id> <new_amount>`\n\n*Example:* `/changefee 12345678 500`", parse_mode="Markdown")
+    except Exception as e:
+        await update.message.reply_text(f"❌ Error: {e}")
 
 async def userinfo_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if update.effective_user.id != ADMIN_ID: return
@@ -1134,13 +1119,10 @@ async def daily_reminder_job(context: ContextTypes.DEFAULT_TYPE):
             await context.bot.send_message(chat_id=user_id, text=f"⏰ **रिमाइंडर!**\n\nआपकी सीट ({seat_id}) की वैलिडिटी 3 दिन में खत्म हो जाएगी।\n\nकृपया **Pay Fees** दबाकर अपनी बुकिंग रिन्यू करें।")
         except: pass
 
-# 🚨 नया फंक्शन: 15 मिनट बाद पेंडिंग यूजर्स को मैसेज भेजना
 async def check_pending_timeouts(context: ContextTypes.DEFAULT_TYPE):
     try:
         conn = get_db_connection()
         cur = conn.cursor()
-        
-        # ऐसी बुकिंग्स ढूंढें जो 'pending' हैं और 15 मिनट से पुरानी हैं
         cur.execute("""
             SELECT id, telegram_id, seat_id 
             FROM bookings 
@@ -1150,11 +1132,9 @@ async def check_pending_timeouts(context: ContextTypes.DEFAULT_TYPE):
         expired_bookings = cur.fetchall()
         
         for b_id, user_id, seat_id in expired_bookings:
-            # डेटाबेस में स्टेटस 'expired' कर दें
             cur.execute("UPDATE bookings SET status = 'expired' WHERE id = %s", (b_id,))
             conn.commit()
             
-            # यूजर को अलर्ट मैसेज भेजें
             try:
                 msg = (
                     f"⚠️ **Seat Hold Expired**\n\n"
@@ -1171,13 +1151,10 @@ async def check_pending_timeouts(context: ContextTypes.DEFAULT_TYPE):
     except Exception as e:
         print(f"Error in check_pending_timeouts job: {e}")
 
-# 🚨 नया फंक्शन: एक्टिव बुकिंग एक्सपायर होने पर यूजर को मैसेज भेजना
 async def notify_and_expire_active_bookings(context: ContextTypes.DEFAULT_TYPE):
     try:
         conn = get_db_connection()
         cur = conn.cursor()
-        
-        # 🚨 यह क्वेरी सिर्फ उन्हीं को पकड़ेगी जिनके 30 दिन + ग्रेस पीरियड पूरे हो चुके हैं
         cur.execute("""
             SELECT id, telegram_id, seat_id 
             FROM bookings 
@@ -1187,11 +1164,9 @@ async def notify_and_expire_active_bookings(context: ContextTypes.DEFAULT_TYPE):
         expired_bookings = cur.fetchall()
         
         for b_id, user_id, seat_id in expired_bookings:
-            # 1. डेटाबेस में स्टेटस एक्सपायर करें
             cur.execute("UPDATE bookings SET status = 'expired' WHERE id = %s", (b_id,))
             conn.commit()
             
-            # 2. पुराने यूजर को अलर्ट भेजें
             try:
                 msg = (
                     f"⚠️ **Booking Expired**\n\n"
@@ -1203,20 +1178,17 @@ async def notify_and_expire_active_bookings(context: ContextTypes.DEFAULT_TYPE):
             except Exception as e:
                 print(f"Failed to send expiry message: {e}")
             
-            # 3. 🚨 अब यहाँ से वेटलिस्ट वाले को नोटिफिकेशन जाएगा
             await trigger_waitlist_notification(context, b_id)
                 
         cur.close()
         conn.close()
     except Exception as e:
         print(f"Error in notify_and_expire_active_bookings job: {e}")
-# 🚨 नया फंक्शन: 30 दिन पूरे होने पर ग्रेस पीरियड की जानकारी देना
+
 async def notify_grace_period_start(context: ContextTypes.DEFAULT_TYPE):
     try:
         conn = get_db_connection()
         cur = conn.cursor()
-        
-        # ऐसी बुकिंग्स ढूंढें जो 'active' हैं और जिनके ठीक 30 दिन आज पूरे हुए हैं
         cur.execute("""
             SELECT id, telegram_id, seat_id, grace_period 
             FROM bookings 
@@ -1226,9 +1198,7 @@ async def notify_grace_period_start(context: ContextTypes.DEFAULT_TYPE):
         grace_bookings = cur.fetchall()
         
         for b_id, user_id, seat_id, grace_period in grace_bookings:
-            # अगर डेटाबेस में grace_period नहीं है तो डिफ़ॉल्ट 3 दिन मान लें
             grace_days = grace_period if grace_period else 3
-            
             try:
                 msg = (
                     f"📅 **Plan Expiry Notice**\n\n"
@@ -1265,8 +1235,8 @@ async def waitlist_menu_handler(update: Update, context: ContextTypes.DEFAULT_TY
         reply_markup=InlineKeyboardMarkup(keyboard),
         parse_mode="Markdown"
     ) 
+
 async def help_faq_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    # 🚨 यहाँ 4 स्पेस का गैप (Indentation) होना चाहिए
     msg = (
         "❓ **Help & FAQ**\n"
         "━━━━━━━━━━━━━━━━━━━━\n\n"
@@ -1360,7 +1330,6 @@ def main():
             CHOOSING_SHIFT: [CallbackQueryHandler(shift_selected, pattern="^shift_")],
             CHOOSING_SEAT: [CallbackQueryHandler(seat_selected, pattern="^(seat_|ignore)")],
             WAITING_FOR_PROOF: [MessageHandler((filters.PHOTO | filters.TEXT) & ~filters.COMMAND, proof_received)],
-            # 🚨 यहाँ WAITLIST_SEAT जोड़ना बहुत ज़रूरी था
             WAITLIST_SEAT: [
                 CallbackQueryHandler(wl_seat_toggle, pattern="^wlseat_"),
                 CallbackQueryHandler(wl_confirm, pattern="^wlconfirm$"),
@@ -1378,6 +1347,11 @@ def main():
     app.add_handler(CommandHandler("userinfo", userinfo_command))
     app.add_handler(CommandHandler("broadcast", broadcast_command))
     app.add_handler(CommandHandler("bookon", book_on_behalf_command))
+    app.add_handler(CommandHandler("addoffline", add_offline_student))
+    
+    # 👇 YAHAN HAI NAYA COMMAND 👇
+    app.add_handler(CommandHandler("changefee", change_fee_command))
+    # 👆 --------------------- 👆
     
     app.add_handler(conv_handler)
     
@@ -1389,7 +1363,7 @@ def main():
     app.add_handler(CallbackQueryHandler(view_shift_selected, pattern="^viewshift_"))
     app.add_handler(CallbackQueryHandler(admin_approve, pattern="^(approve_|reject_)"))
 
-    # 🚨 4. बॉट स्टार्ट करें (सिर्फ 1 बार)
+    # 🚨 4. बॉट स्टार्ट करें
     print("बॉट चालू हो गया है...")
     app.run_polling(drop_pending_updates=True)
 

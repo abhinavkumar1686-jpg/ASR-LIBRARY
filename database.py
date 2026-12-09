@@ -114,3 +114,23 @@ def get_all_users():
     cur.close()
     conn.close()
     return [u[0] for u in users]
+def save_offline_user(phone, name):
+    conn = get_db_connection()
+    cur = conn.cursor()
+    # Fake ID generate karo (999 + phone number)
+    fake_id = int(f"999{phone}")
+    
+    try:
+        cur.execute("""
+            INSERT INTO users (telegram_id, name, phone) 
+            VALUES (%s, %s, %s) 
+            ON CONFLICT (telegram_id) DO UPDATE SET name = EXCLUDED.name
+        """, (fake_id, name, phone))
+        conn.commit()
+        return fake_id
+    except Exception as e:
+        print(f"Error saving offline user: {e}")
+        return None
+    finally:
+        cur.close()
+        conn.close()
